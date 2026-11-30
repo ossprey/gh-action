@@ -14,7 +14,7 @@ def dash: if . == "" then "—" else . end;
 "| Package | Version | Ecosystem | Detail |",
 "| --- | --- | --- | --- |",
 ((.[$section] // [])[]
-  | "| `" + (.name | clean | dash)
+  | "| `" + ((.name // .purl) | clean | dash)
   + "` | `" + (.version | clean | dash)
   + "` | " + (.ecosystem | clean | dash)
   + " | " + ((.description // $ARGS.named.detail) | clean | dash)

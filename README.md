@@ -71,7 +71,7 @@ The comment is sticky: the same comment is edited on every run, and flips to
 | `path` | `.` | Directory to scan. |
 | `api-key` | — | Ossprey API key. Falls back to the `OSSPREY_API_KEY` / `API_KEY` environment variables. |
 | `api-url` | `https://api.ossprey.com` | Ossprey API URL. |
-| `comment` | `on-failure` | Pull-request comment: `always`, `on-failure` (malware, a package too large to verify, or a failed scan), or `never`. |
+| `comment` | `on-failure` | Pull-request comment: `always`, `on-failure` (malware, a package too large to verify under the `block` policy, or a failed scan), or `never`. |
 | `github-token` | `${{ github.token }}` | Token used to post that comment. |
 | `soft-fail` | `false` | Report findings but let the job pass. |
 | `strict` | `false` | Fail closed, for a required check: also fail on `skipped`, `disabled`, `unverified`, a scan that found or could scan no dependencies, and partly resolved transitive dependencies. See [Using as a required check](#using-as-a-required-check). |
