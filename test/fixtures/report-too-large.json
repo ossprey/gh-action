@@ -1,0 +1,22 @@
+{
+  "verdict": "too_large",
+  "project": "npm_simple_math",
+  "components": 7,
+  "findings": [],
+  "too_large": [
+    {
+      "purl": "pkg:npm/huge-blob@9.9.9",
+      "ecosystem": "npm",
+      "name": "huge-blob",
+      "version": "9.9.9",
+      "type": "TOO_LARGE"
+    },
+    {
+      "purl": "pkg:npm/%40acme/big%7Cpipe@1.0.0",
+      "ecosystem": "npm",
+      "name": "@acme/big|pipe<b>",
+      "version": "1.0.0",
+      "type": "TOO_LARGE"
+    }
+  ]
+}

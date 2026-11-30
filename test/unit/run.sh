@@ -194,6 +194,27 @@ Critical
   assert_eq "strict: TRUE -> true" "$(output "$out" strict)" "true"
 )
 
+(
+  out="$workdir/out12"
+  : >"$out"
+  GITHUB_OUTPUT="$out" "$scripts/resolve-inputs.sh" >/dev/null
+  assert_eq "on-too-large: unset stays empty" "$(output "$out" on-too-large)" ""
+  for pair in "block:block" " WARN :warn" "Allow:allow"; do
+    : >"$out"
+    GITHUB_OUTPUT="$out" INPUT_ON_TOO_LARGE="${pair%%:*}" "$scripts/resolve-inputs.sh" >/dev/null
+    assert_eq "on-too-large: '${pair%%:*}' -> ${pair##*:}" "$(output "$out" on-too-large)" "${pair##*:}"
+  done
+  # A typo must fail before the install, never fall back to a policy nobody wrote.
+  for bad in "maybe" "w a r n" "ignore"; do
+    : >"$out"
+    if GITHUB_OUTPUT="$out" INPUT_ON_TOO_LARGE="$bad" "$scripts/resolve-inputs.sh" >/dev/null 2>&1; then
+      fail_test "on-too-large: '$bad' is rejected" "expected a non-zero exit"
+    else
+      ok "on-too-large: '$bad' is rejected"
+    fi
+  done
+)
+
 echo "scan.sh (missing API key)"
 # Which explanation a missing key gets depends on where the pull request came
 # from: only a fork is withheld the secrets.
@@ -264,6 +285,28 @@ STUB
   else
     fail_test "fail-on on a CLI that carries the flag is accepted" "expected exit 0"
   fi
+
+  cat >"$stub/toolarge" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = "--version" ] && { echo "ossprey v0.50.0"; exit 0; }
+[ "$1" = "scan" ] && [ "$2" = "--help" ] && { echo "  --report string"; echo "  --on-too-large string"; exit 0; }
+exit 0
+STUB
+  chmod +x "$stub/toolarge"
+
+  if OSSPREY_CLI="$stub/new" ON_TOO_LARGE="warn" RUNNER_TEMP="$stub/t4" \
+    "$scripts/install-cli.sh" >/dev/null 2>&1; then
+    fail_test "on-too-large on a CLI without the flag is refused" "expected a non-zero exit"
+  else
+    ok "on-too-large on a CLI without the flag is refused"
+  fi
+
+  if OSSPREY_CLI="$stub/toolarge" ON_TOO_LARGE="warn" RUNNER_TEMP="$stub/t5" \
+    "$scripts/install-cli.sh" >/dev/null 2>&1; then
+    ok "on-too-large on a CLI that carries the flag is accepted"
+  else
+    fail_test "on-too-large on a CLI that carries the flag is accepted" "expected exit 0"
+  fi
 )
 
 echo "scan.sh"
@@ -273,11 +316,12 @@ echo "scan.sh"
   mkdir -p "$stub"
   cat >"$stub/ossprey" <<'STUB'
 #!/usr/bin/env bash
+[ -n "${ARGS_LOG:-}" ] && printf '%s\n' "$*" >"$ARGS_LOG"
 while [ $# -gt 0 ]; do
   [ "$1" = "--report" ] && [ -n "${FIXTURE:-}" ] && cp "$FIXTURE" "$2"
   shift
 done
-exit 0
+exit "${STUB_EXIT:-0}"
 STUB
   chmod +x "$stub/ossprey"
 
@@ -300,6 +344,41 @@ STUB
     GITHUB_OUTPUT="$out" INPUT_API_KEY=x "$scripts/scan.sh" >/dev/null 2>&1
   assert_eq "no report: verdict disabled" "$(output "$out" verdict)" "disabled"
   assert_eq "no report: unscanned 0" "$(output "$out" unscanned)" "0"
+  assert_eq "no report: too-large-count 0" "$(output "$out" too-large-count)" "0"
+
+  # A too-large block exits 2, the code an error shares. The report is written
+  # first, and it is the verdict: reading the exit code would call it a failed scan.
+  out="$workdir/scan4"
+  : >"$out"
+  PATH="$stub:$PATH" FIXTURE="$fixtures/report-too-large.json" STUB_EXIT=2 RUNNER_TEMP="$stub" \
+    GITHUB_OUTPUT="$out" INPUT_API_KEY=x "$scripts/scan.sh" >/dev/null 2>&1
+  assert_eq "too_large exit 2: verdict from the report" "$(output "$out" verdict)" "too_large"
+  assert_eq "too_large exit 2: too-large-count" "$(output "$out" too-large-count)" "2"
+  assert_eq "too_large exit 2: too-large names the package" \
+    "$(output "$out" too-large | jq -r '.[0].name')" "huge-blob"
+  assert_eq "too_large exit 2: exit code recorded" "$(output "$out" exit-code)" "2"
+
+  out="$workdir/scan5"
+  : >"$out"
+  PATH="$stub:$PATH" STUB_EXIT=2 RUNNER_TEMP="$stub" \
+    GITHUB_OUTPUT="$out" INPUT_API_KEY=x "$scripts/scan.sh" >/dev/null 2>&1
+  assert_eq "exit 2 with no report: verdict error" "$(output "$out" verdict)" "error"
+
+  out="$workdir/scan6"
+  : >"$out"
+  PATH="$stub:$PATH" FIXTURE="$fixtures/report-malware-too-large.json" STUB_EXIT=1 RUNNER_TEMP="$stub" \
+    GITHUB_OUTPUT="$out" INPUT_API_KEY=x "$scripts/scan.sh" >/dev/null 2>&1
+  assert_eq "malware + too_large: verdict malware" "$(output "$out" verdict)" "malware"
+  assert_eq "malware + too_large: too-large-count" "$(output "$out" too-large-count)" "1"
+
+  out="$workdir/scan7"
+  : >"$out"
+  PATH="$stub:$PATH" FIXTURE="$fixtures/report-clean.json" RUNNER_TEMP="$stub" ARGS_LOG="$workdir/args7" \
+    GITHUB_OUTPUT="$out" INPUT_API_KEY=x ON_TOO_LARGE=warn "$scripts/scan.sh" >/dev/null 2>&1
+  assert_contains "on-too-large: passed as the flag" "$(cat "$workdir/args7")" "--on-too-large warn"
+  PATH="$stub:$PATH" FIXTURE="$fixtures/report-clean.json" RUNNER_TEMP="$stub" ARGS_LOG="$workdir/args8" \
+    GITHUB_OUTPUT="$out" INPUT_API_KEY=x "$scripts/scan.sh" >/dev/null 2>&1
+  assert_not_contains "on-too-large: unset passes no flag" "$(cat "$workdir/args8")" "--on-too-large"
 )
 
 echo "summary.sh"
@@ -430,6 +509,60 @@ echo "summary.sh"
   assert_not_contains "skipped/unscannable: never says clean" "$md" "no malware found"
 )
 
+# A package too large to verify was not checked. Neither verdict may read as
+# clean, and the names are API text, escaped like a finding's.
+(
+  out="$workdir/out7t"
+  : >"$out"
+  RUNNER_TEMP="$workdir" GITHUB_OUTPUT="$out" \
+    VERDICT="too_large" REPORT="$fixtures/report-too-large.json" SCAN_PATH="app" \
+    "$scripts/summary.sh" >/dev/null
+  md="$(output "$out" markdown)"
+  assert_contains "too_large: heading" "$md" "packages too large to verify"
+  assert_contains "too_large: count" "$md" "**2 packages**"
+  assert_contains "too_large: says not checked" "$md" "not checked for malware"
+  # shellcheck disable=SC2016  # backticks are Markdown, not a subshell
+  assert_contains "too_large: names the package" "$md" '`huge-blob`'
+  assert_contains "too_large: escapes pipes and HTML" "$md" '@acme/big\|pipe&lt;b>'
+  assert_not_contains "too_large: no raw HTML" "$md" '<b>'
+  assert_contains "too_large: says the build fails" "$md" "fails the build"
+  assert_not_contains "too_large: never says clean" "$md" "no malware found"
+  assert_not_contains "too_large: never says malware detected" "$md" "malware detected"
+)
+(
+  out="$workdir/out7v"
+  : >"$out"
+  RUNNER_TEMP="$workdir" GITHUB_OUTPUT="$out" \
+    VERDICT="unverified" REPORT="$fixtures/report-unverified.json" SCAN_PATH="app" \
+    "$scripts/summary.sh" >/dev/null
+  md="$(output "$out" markdown)"
+  assert_contains "unverified: heading" "$md" "packages not verified"
+  assert_contains "unverified: count is singular" "$md" "**1 package** in"
+  # shellcheck disable=SC2016  # backticks are Markdown, not a subshell
+  assert_contains "unverified: names the package" "$md" '`torch`'
+  assert_contains "unverified: says not checked" "$md" "not checked for malware"
+  assert_contains "unverified: not a clean verdict" "$md" "not a clean verdict"
+  assert_not_contains "unverified: never says clean" "$md" "no malware found"
+)
+(
+  out="$workdir/out7mt"
+  : >"$out"
+  RUNNER_TEMP="$workdir" GITHUB_OUTPUT="$out" \
+    VERDICT="malware" REPORT="$fixtures/report-malware-too-large.json" SCAN_PATH="app" \
+    "$scripts/summary.sh" >/dev/null
+  md="$(output "$out" markdown)"
+  assert_contains "malware + too_large: heading" "$md" "malware detected"
+  assert_contains "malware + too_large: lists the unverified" "$md" "Also not verified"
+  # shellcheck disable=SC2016  # backticks are Markdown, not a subshell
+  assert_contains "malware + too_large: names the too-large package" "$md" '`torch`'
+  # A malware report without the array shows no such section.
+  : >"$out"
+  RUNNER_TEMP="$workdir" GITHUB_OUTPUT="$out" \
+    VERDICT="malware" REPORT="$fixtures/report-malware.json" SCAN_PATH="app" \
+    "$scripts/summary.sh" >/dev/null
+  assert_not_contains "malware alone: no unverified section" "$(output "$out" markdown)" "Also not verified"
+)
+
 (
   out="$workdir/out8"
   : >"$out"
@@ -526,6 +659,42 @@ echo "verdict.sh"
   assert_contains "malware annotates the log" "$log" "::error::"
 )
 
+(
+  tl="$fixtures/report-too-large.json"
+  VERDICT="too_large" REPORT="$tl" EXIT_CODE=2 "$scripts/verdict.sh" >/dev/null 2>&1
+  assert_eq "too_large exits 1" "$?" "1"
+  log="$(VERDICT="too_large" REPORT="$tl" EXIT_CODE=2 "$scripts/verdict.sh" 2>&1)"
+  assert_contains "too_large is an error annotation" "$log" "::error::"
+  assert_contains "too_large names each package" "$log" "huge-blob@9.9.9 (npm), @acme/big|pipe<b>@1.0.0 (npm)"
+  assert_not_contains "too_large is not a failed scan" "$log" "did not complete"
+  assert_not_contains "too_large never claims clean" "$log" "found no malware"
+  VERDICT="too_large" REPORT="$tl" SOFT_FAIL=true "$scripts/verdict.sh" >/dev/null 2>&1
+  assert_eq "soft-fail keeps too_large green" "$?" "0"
+
+  # A name with a newline must not forge a second workflow command.
+  nl="$workdir/too-large-newline.json"
+  printf '%s\n' '{"verdict":"too_large","findings":[],"too_large":[{"name":"evil\n::notice::forged","version":"1"}]}' >"$nl"
+  log="$(VERDICT="too_large" REPORT="$nl" "$scripts/verdict.sh" 2>&1)"
+  assert_eq "too_large: one annotation line per package list" "$(printf '%s\n' "$log" | grep -c '^::')" "1"
+)
+(
+  un="$fixtures/report-unverified.json"
+  VERDICT="unverified" REPORT="$un" "$scripts/verdict.sh" >/dev/null 2>&1
+  assert_eq "unverified exits 0" "$?" "0"
+  log="$(VERDICT="unverified" REPORT="$un" "$scripts/verdict.sh" 2>&1)"
+  assert_contains "unverified warns" "$log" "::warning::"
+  assert_contains "unverified names the package" "$log" "torch@2.5.1 (pypi)"
+  assert_not_contains "unverified never claims clean" "$log" "found no malware"
+  assert_not_contains "unverified is not a failed scan" "$log" "did not complete"
+)
+(
+  mt="$fixtures/report-malware-too-large.json"
+  log="$(VERDICT="malware" FINDINGS_COUNT=1 REPORT="$mt" "$scripts/verdict.sh" 2>&1)"
+  assert_contains "malware + too_large names the too-large package" "$log" "also could not verify 1 package: torch@2.5.1 (pypi)"
+  log="$(VERDICT="malware" FINDINGS_COUNT=2 REPORT="$fixtures/report-malware.json" "$scripts/verdict.sh" 2>&1)"
+  assert_not_contains "malware alone says nothing of too-large" "$log" "could not verify"
+)
+
 echo "verdict.sh (strict)"
 # report <name> <json> — write a report fixture and print its path.
 report() {
@@ -545,6 +714,10 @@ strict_exit() {
   assert_eq "strict: disabled fails" "$(strict_exit "" disabled)" "1"
   assert_eq "strict: error fails" "$(strict_exit "" error)" "1"
   assert_eq "strict: malware fails" "$(strict_exit "$fixtures/report-malware.json" malware)" "1"
+  assert_eq "strict: unverified fails" "$(strict_exit "$fixtures/report-unverified.json" unverified)" "1"
+  assert_eq "strict: too_large fails" "$(strict_exit "$fixtures/report-too-large.json" too_large)" "1"
+  log="$(VERDICT=unverified REPORT="$fixtures/report-unverified.json" STRICT=true "$scripts/verdict.sh" 2>&1)"
+  assert_contains "strict: unverified names the package" "$log" "torch@2.5.1 (pypi)"
 
   zero="$(report zero '{"verdict":"clean","components":0,"findings":[]}')"
   assert_eq "strict: zero components fails" "$(strict_exit "$zero" clean)" "1"
@@ -572,6 +745,8 @@ strict_exit() {
   assert_eq "non-strict: transitive partial passes" "$?" "0"
   VERDICT=disabled STRICT=false "$scripts/verdict.sh" >/dev/null 2>&1
   assert_eq "non-strict: disabled passes" "$?" "0"
+  VERDICT=unverified REPORT="$fixtures/report-unverified.json" STRICT=false "$scripts/verdict.sh" >/dev/null 2>&1
+  assert_eq "non-strict: unverified passes" "$?" "0"
 )
 
 echo

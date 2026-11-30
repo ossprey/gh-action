@@ -25,7 +25,8 @@ inputs:
   comment:
     description: >-
       Post the verdict as a pull-request comment: "on-failure" (when malware is
-      found or the scan fails to complete, updating an earlier comment to clean
+      found, a package is too large to verify under the block policy, or the
+      scan fails to complete, updating an earlier comment to clean
       once it is fixed), "always", or "never". Needs
       `permissions: pull-requests: write`.
     required: false
@@ -41,7 +42,7 @@ inputs:
   strict:
     description: >-
       Fail closed, for use as a required status check: also fail the job when
-      the verdict is "skipped", "disabled" or "error", when the scan found no
+      the verdict is "skipped", "disabled", "unverified" or "error", when the scan found no
       dependencies, when none of them could be scanned, or when the report
       says transitive dependencies were only partly resolved. `soft-fail`
       still overrides it.
@@ -55,6 +56,16 @@ inputs:
       should agree. Overrides it in either direction, so "Critical" lets a High
       finding through. Needs a CLI with `scan --fail-on`, so leave `cli-version`
       at "latest" or pin one new enough.
+    required: false
+    default: ""
+  on-too-large:
+    description: >-
+      What a package too large for Ossprey to verify does: "block" fails the
+      job (verdict "too_large"), "warn" or "allow" lets it pass with a warning
+      (verdict "unverified"). Either way the package is listed as not checked.
+      Leave empty for the CLI's default, block, or for an OSSPREY_ON_TOO_LARGE
+      set in the step's or job's `env`; this input overrides that variable.
+      Needs a CLI with `scan --on-too-large`.
     required: false
     default: ""
   sbom:
@@ -122,7 +133,10 @@ outputs:
     description: >-
       "clean", "malware", "informational" (only findings below the floor this run
       was graded at, which is your account's unless `fail-on` overrode it —
-      reported, build not failed), "skipped" (the quota was exhausted, or
+      reported, build not failed), "too_large" (no malware flagged, but a
+      package was too large to verify — build failed), "unverified" (the same
+      under an on-too-large policy of warn or allow — build not failed, and
+      not clean), "skipped" (the quota was exhausted, or
       nothing in the project is in an ecosystem Ossprey scans, so nothing
       was checked), "disabled" (OSSPREY_SKIP_CI / OSSPREY_CI_CACHE_SCAN_ONLY —
       nothing was checked, build not failed) or "error" (the scan did not
@@ -137,6 +151,12 @@ outputs:
   findings:
     description: "The malicious packages, as a compact JSON array."
     value: ${{ steps.scan.outputs.findings }}
+  too-large-count:
+    description: "Number of packages too large for Ossprey to verify, which were not checked for malware."
+    value: ${{ steps.scan.outputs.too-large-count }}
+  too-large:
+    description: "The packages too large to verify, as a compact JSON array. Can be non-empty on a malware verdict too."
+    value: ${{ steps.scan.outputs.too-large }}
   report:
     description: "Path to the JSON report written by `ossprey scan --report`."
     value: ${{ steps.scan.outputs.report }}
@@ -161,6 +181,7 @@ runs:
         INPUT_DRY_RUN_MALICIOUS: ${{ inputs.dry-run-malicious }}
         INPUT_FAIL_ON: ${{ inputs.fail-on }}
         INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_ON_TOO_LARGE: ${{ inputs.on-too-large }}
         LEGACY_PACKAGE: ${{ inputs.package }}
         LEGACY_MODE: ${{ inputs.mode }}
         LEGACY_URL: ${{ inputs.url }}
@@ -175,6 +196,7 @@ runs:
       env:
         CLI_VERSION: ${{ inputs.cli-version }}
         FAIL_ON: ${{ steps.config.outputs.fail-on }}
+        ON_TOO_LARGE: ${{ steps.config.outputs.on-too-large }}
 
     - name: Scan for malware
       id: scan
@@ -189,6 +211,7 @@ runs:
         DRY_RUN_SAFE: ${{ steps.config.outputs.dry-run-safe }}
         DRY_RUN_MALICIOUS: ${{ steps.config.outputs.dry-run-malicious }}
         FAIL_ON: ${{ steps.config.outputs.fail-on }}
+        ON_TOO_LARGE: ${{ steps.config.outputs.on-too-large }}
 
     - name: Render the verdict
       id: summary
@@ -222,6 +245,7 @@ runs:
         FINDINGS_COUNT: ${{ steps.scan.outputs.findings-count }}
         INFORMATIONAL_COUNT: ${{ steps.scan.outputs.informational-count }}
         UNSCANNED: ${{ steps.scan.outputs.unscanned }}
+        TOO_LARGE_COUNT: ${{ steps.scan.outputs.too-large-count }}
         EXIT_CODE: ${{ steps.scan.outputs.exit-code }}
         SOFT_FAIL: ${{ steps.config.outputs.soft-fail }}
         STRICT: ${{ steps.config.outputs.strict }}

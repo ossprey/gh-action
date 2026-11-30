@@ -33,6 +33,29 @@ strict_coverage() {
   ' "$report" 2>/dev/null || echo "the scan report could not be read"
 }
 
+# too_large_names lists the packages the report says were too large to
+# verify, as "name@version (ecosystem)", comma-separated and on one line: the
+# names are API text and end up in a workflow-command annotation.
+too_large_names() {
+  local report="${REPORT:-}"
+  [ -n "$report" ] && [ -s "$report" ] || return 0
+  jq -r '
+    def one: (. // "") | tostring | gsub("[[:cntrl:]]+"; " ");
+    [ (.too_large // [])[]
+      | (.name // .purl | one)
+        + (if (.version // "") != "" then "@" + (.version | one) else "" end)
+        + (if (.ecosystem // "") != "" then " (" + (.ecosystem | one) + ")" else "" end)
+    ] | join(", ")' "$report" 2>/dev/null || true
+}
+
+too_large="$(too_large_names)"
+too_large_count="${TOO_LARGE_COUNT:-0}"
+if [ -n "${REPORT:-}" ] && [ -s "${REPORT:-}" ]; then
+  too_large_count="$(jq -r '(.too_large // []) | length' "$REPORT" 2>/dev/null || echo "$too_large_count")"
+fi
+too_large_desc="$too_large_count $(plural "$too_large_count" package packages)"
+[ -n "$too_large" ] && too_large_desc+=": $too_large"
+
 if [ "$strict" = true ]; then
   case "$verdict" in
     clean | informational)
@@ -44,6 +67,10 @@ if [ "$strict" = true ]; then
       ;;
     skipped | disabled)
       error "strict: verdict was '$verdict' — nothing was checked on this run."
+      verdict="strict"
+      ;;
+    unverified)
+      error "strict: Ossprey could not verify $too_large_desc (too large to check for malware), so this run cannot pass."
       verdict="strict"
       ;;
   esac
@@ -78,9 +105,23 @@ case "$verdict" in
     warn "Ossprey found $info_count informational finding(s) — see the job summary. Nothing blocking."
     exit 0
     ;;
+  unverified)
+    # The user's on-too-large policy (warn or allow) chose not to fail on
+    # these, but they were not checked, so this is never reported as clean.
+    warn "Ossprey could not verify $too_large_desc. Too large to check for malware, and not failed because the too-large policy is warn or allow. See the job summary."
+    exit 0
+    ;;
   strict) ;; # already reported above
   malware)
     error "Ossprey found $count malicious package(s). See the job summary."
+    # Malware wins the verdict; the too-large packages still went unchecked.
+    if [ "$too_large_count" -gt 0 ]; then
+      error "Ossprey also could not verify $too_large_desc. Too large to check for malware."
+    fi
+    ;;
+  too_large)
+    # Fails by default: padding a package past the size limit is an evasion.
+    error "Ossprey could not verify $too_large_desc. Too large to check for malware, so this run cannot pass. See the job summary; set on-too-large: warn to report them without failing."
     ;;
   *)
     error "The Ossprey scan did not complete (exit ${EXIT_CODE:-?}). See the log above."

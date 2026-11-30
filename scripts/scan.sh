@@ -58,6 +58,8 @@ Do not switch the trigger to pull_request_target to work around this — that ha
   set_output informational-count 0
   set_output unscanned 0
   set_output findings "[]"
+  set_output too-large-count 0
+  set_output too-large "[]"
   set_output report ""
   set_output exit-code 1
   exit 0
@@ -71,6 +73,9 @@ is_true "${DRY_RUN_MALICIOUS:-}" && args+=(--dry-run-malicious)
 # Empty means the account's own floor applies, which is the common case; the
 # flag is only passed when this workflow deliberately overrides it.
 [ -n "${FAIL_ON:-}" ] && args+=(--fail-on "$FAIL_ON")
+# Likewise empty unless the workflow chose a too-large policy; the CLI then
+# reads OSSPREY_ON_TOO_LARGE from the step's env itself, else blocks.
+[ -n "${ON_TOO_LARGE:-}" ] && args+=(--on-too-large "$ON_TOO_LARGE")
 
 # OSSPREY_CLIENT names this wrapper for the API's client-version metric. The CLI
 # reports its own version alongside it, so a run here reads as gh-action/<cli
@@ -79,8 +84,10 @@ is_true "${DRY_RUN_MALICIOUS:-}" && args+=(--dry-run-malicious)
 OSSPREY_API_KEY="$key" OSSPREY_CLIENT=gh-action ossprey "${args[@]}"
 code=$?
 
-# The CLI writes the report before exiting non-zero on malware, so a missing
-# report means the run reached no verdict. Which of the two reasons applies is
+# The CLI writes the report before exiting non-zero on malware (1) or on a
+# package too large to verify (2, the same code as an error), so a present
+# report is the verdict whatever the exit code; only a missing report means the
+# run reached no verdict. Which of the two reasons applies is
 # told by the exit code, and the difference matters a lot:
 #
 #   exit 0 — a deliberate no-verdict mode (--skip-ci / --ci-cache-scan-only,
@@ -96,12 +103,16 @@ if [ -s "$report" ]; then
   count="$(jq -r '.findings | length' "$report")"
   info_count="$(jq -r '(.informational // []) | length' "$report")"
   unscanned="$(jq -r '.unscanned // 0' "$report")"
+  too_large="$(jq -c '.too_large // []' "$report")"
+  too_large_count="$(jq -r '(.too_large // []) | length' "$report")"
 elif [ "$code" -eq 0 ]; then
   verdict="disabled"
   findings="[]"
   count=0
   info_count=0
   unscanned=0
+  too_large="[]"
+  too_large_count=0
   report=""
 else
   verdict="error"
@@ -109,6 +120,8 @@ else
   count=0
   info_count=0
   unscanned=0
+  too_large="[]"
+  too_large_count=0
   report=""
 fi
 
@@ -117,5 +130,7 @@ set_output findings "$findings"
 set_output findings-count "$count"
 set_output informational-count "$info_count"
 set_output unscanned "$unscanned"
+set_output too-large "$too_large"
+set_output too-large-count "$too_large_count"
 set_output report "$report"
 set_output exit-code "$code"

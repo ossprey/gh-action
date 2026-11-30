@@ -1,0 +1,15 @@
+{
+  "verdict": "unverified",
+  "project": "python_simple_math",
+  "components": 7,
+  "findings": [],
+  "too_large": [
+    {
+      "purl": "pkg:pypi/torch@2.5.1",
+      "ecosystem": "pypi",
+      "name": "torch",
+      "version": "2.5.1",
+      "type": "TOO_LARGE"
+    }
+  ]
+}
