@@ -65,7 +65,7 @@ case "$verdict" in
     if [ "$have_report" = true ]; then
       body+="$(too_large_table)"$'\n\n'
     fi
-    body+="This is not a clean verdict, and it fails the build: a package can be padded past the limit on purpose to escape the check. Review these packages, or set \`on-too-large: warn\` to report them without failing."$'\n'
+    body+="This is not a clean verdict, and it fails the build unless \`soft-fail\` is set: a package can be padded past the limit on purpose to escape the check. Review these packages, or set \`on-too-large: warn\` to report them without failing (\`strict\` still fails that)."$'\n'
     ;;
   unverified)
     body+="## ⚠️ Ossprey — packages not verified"$'\n\n'
@@ -73,7 +73,7 @@ case "$verdict" in
     if [ "$have_report" = true ]; then
       body+="$(too_large_table)"$'\n\n'
     fi
-    body+="The build was not failed because the too-large policy is \`warn\` or \`allow\` (\`on-too-large\` or \`OSSPREY_ON_TOO_LARGE\`). **This is not a clean verdict.**"$'\n'
+    body+="The too-large policy is \`warn\` or \`allow\` (\`on-too-large\` or \`OSSPREY_ON_TOO_LARGE\`), so this does not fail the build unless \`strict\` is set. **This is not a clean verdict.**"$'\n'
     ;;
   informational)
     body+="## ℹ️ Ossprey — informational findings"$'\n\n'
