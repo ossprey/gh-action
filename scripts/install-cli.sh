@@ -31,6 +31,15 @@ check_fail_on_support() {
   fi
 }
 
+# The same for on-too-large: a CLI from before the too-large policy existed
+# would die on "unknown flag" and read as a failed scan.
+check_on_too_large_support() {
+  [ -n "${ON_TOO_LARGE:-}" ] || return 0
+  if ! ossprey scan --help 2>&1 | grep -q -- '--on-too-large'; then
+    die "This workflow sets on-too-large: ${ON_TOO_LARGE}, but the pinned Ossprey CLI has no --on-too-large flag. Leave cli-version at 'latest', pin a release that carries the flag, or drop the on-too-large input."
+  fi
+}
+
 if [ "${RUNNER_OS:-Linux}" = "Windows" ]; then
   die "This action needs a Linux or macOS runner. On Windows, install the CLI with install.ps1 and run 'ossprey scan' directly — see https://github.com/ossprey/ossprey-cli#one-liner-windows-powershell"
 fi
@@ -51,6 +60,7 @@ if [ -n "${OSSPREY_CLI:-}" ]; then
   ossprey --version
   check_report_support
   check_fail_on_support
+  check_on_too_large_support
   exit 0
 fi
 
@@ -108,3 +118,4 @@ ossprey --version
 
 check_report_support
 check_fail_on_support
+check_on_too_large_support

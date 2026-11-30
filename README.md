@@ -71,11 +71,12 @@ The comment is sticky: the same comment is edited on every run, and flips to
 | `path` | `.` | Directory to scan. |
 | `api-key` | — | Ossprey API key. Falls back to the `OSSPREY_API_KEY` / `API_KEY` environment variables. |
 | `api-url` | `https://api.ossprey.com` | Ossprey API URL. |
-| `comment` | `on-failure` | Pull-request comment: `always`, `on-failure` (malware or a failed scan), or `never`. |
+| `comment` | `on-failure` | Pull-request comment: `always`, `on-failure` (malware, a package too large to verify under the `block` policy, or a failed scan), or `never`. |
 | `github-token` | `${{ github.token }}` | Token used to post that comment. |
 | `soft-fail` | `false` | Report findings but let the job pass. |
-| `strict` | `false` | Fail closed, for a required check: also fail on `skipped`, `disabled`, a scan that found or could scan no dependencies, and partly resolved transitive dependencies. See [Using as a required check](#using-as-a-required-check). |
+| `strict` | `false` | Fail closed, for a required check: also fail on `skipped`, `disabled`, `unverified`, a scan that found or could scan no dependencies, and partly resolved transitive dependencies. See [Using as a required check](#using-as-a-required-check). |
 | `fail-on` | account setting | Fail on findings graded at or above this severity: `Info`, `Low`, `Medium`, `High` or `Critical`. |
+| `on-too-large` | `block` | What a package too large for Ossprey to verify does: `block` fails the job, `warn` or `allow` passes it with a warning. See [Packages too large to verify](#packages-too-large-to-verify). |
 | `sbom` | — | Path to write the full OSSBOM JSON to. |
 | `cli-version` | `latest` | Ossprey CLI version, e.g. `v0.15.0`. Must be a release carrying `scan --report`; `v0.14.0` and earlier predate it. |
 | `verbose` | `false` | Verbose CLI logging. |
@@ -110,12 +111,44 @@ Prefer the account setting when every repository should agree. `fail-on` needs
 a CLI carrying `scan --fail-on`, so leave `cli-version` at `latest` or pin one
 new enough.
 
+## Packages too large to verify
+
+Ossprey does not download or unpack a package over its size limit, so such a
+package is **not checked for malware**. The platform decides what is too large;
+the action and the CLI only report it. By default that fails the job with the
+verdict `too_large`, an error naming each package, and a table of them in the
+summary and the pull-request comment, because padding a package past the limit
+is a way to slip it past the check.
+
+If you have reviewed those packages and want the job to pass, choose another
+policy with the `on-too-large` input:
+
+```yaml
+  - uses: ossprey/gh-action@v3
+    with:
+      api-key: ${{ secrets.OSSPREY_API_KEY }}
+      on-too-large: warn   # report them, do not fail
+```
+
+`warn` and `allow` both give the verdict `unverified`: the job passes with a
+warning naming the packages, and the summary says they were not verified. It is
+never reported as clean. (`allow` differs from `warn` only in the CLI's own log
+output.) Under `strict: true`, `unverified` fails like `skipped`.
+
+The CLI also reads `OSSPREY_ON_TOO_LARGE` (`block`, `warn` or `allow`), so the
+same policy can come from the step's, job's or an organisation's `env` instead
+of the input; the input wins when both are set. A malware verdict still lists
+any packages that were too large to verify, so check `too-large-count` on that
+verdict too. `on-too-large` needs a CLI carrying `scan --on-too-large`, so
+leave `cli-version` at `latest` or pin one new enough.
+
 ## Using as a required check
 
 A required status check should not go green on a scan that checked nothing.
 `strict: true` makes the job fail, rather than pass with a warning, when:
 
-- the verdict is `skipped`, `disabled` or `error` (`malware` fails already);
+- the verdict is `skipped`, `disabled`, `unverified` or `error` (`malware` and
+  `too_large` fail already);
 - the scan found no dependencies (`components` is 0);
 - none of them could be scanned (`unscanned` >= `components`);
 - the report says transitive dependencies were only partly resolved
@@ -160,10 +193,12 @@ requests).
 
 | Output | Description |
 |---|---|
-| `verdict` | `clean`, `malware`, `informational`, `skipped`, `disabled` or `error`. |
+| `verdict` | `clean`, `malware`, `informational`, `too_large`, `unverified`, `skipped`, `disabled` or `error`. |
 | `findings-count` | Number of malicious packages. |
 | `informational-count` | Number of informational findings. |
 | `findings` | The malicious packages, as a compact JSON array. |
+| `too-large-count` | Number of packages too large to verify, which were not checked. Can be non-zero on a `malware` verdict too. |
+| `too-large` | Those packages, as a compact JSON array (`purl`, `ecosystem`, `name`, `version`, `type`). |
 | `report` | Path to the JSON report from `ossprey scan --report`. |
 | `summary` | The verdict as Markdown — the same text posted to the pull request. |
 
@@ -172,6 +207,12 @@ nothing at or above the failing severity floor — for example a package npm has
 since removed for malware, where there is no longer any code to install.
 The job passes and the summary lists what was found. Unlike `skipped` this
 verdict does mean the scan ran.
+
+`too_large` means no malware was flagged, but at least one package was too
+large to verify and so was not checked. The job fails (unless `soft-fail`).
+`unverified` is the same outcome under an `on-too-large` policy of `warn` or
+`allow`: the job passes with a warning, and it is not clean either. See
+[Packages too large to verify](#packages-too-large-to-verify).
 
 `skipped` means **nothing was checked**, because your Ossprey quota was
 exhausted or nothing in the project is in an ecosystem Ossprey scans. It is not

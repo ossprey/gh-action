@@ -20,12 +20,14 @@ count=0
 components=0
 unscanned=0
 info_count=0
+too_large_count=0
 skip_message=""
 have_report=false
 if [ -n "$report" ] && [ -s "$report" ]; then
   have_report=true
   count="$(jq -r '.findings | length' "$report")"
   info_count="$(jq -r '.informational | length' "$report")"
+  too_large_count="$(jq -r '(.too_large // []) | length' "$report")"
   components="$(jq -r '.components // 0' "$report")"
   unscanned="$(jq -r '.unscanned // 0' "$report")"
   skip_message="$(jq -r '
@@ -33,6 +35,13 @@ if [ -n "$report" ] && [ -s "$report" ]; then
       (if .skipped.reset_at then "Quota resets at " + .skipped.reset_at + "." else "" end)
     ] | map(select(. != "")) | join(" ")' "$report")"
 fi
+
+# too_large_table renders the packages the platform could not verify. They
+# reach the same escaping as findings: a name is API text too.
+too_large_table() {
+  jq -r --arg section too_large --arg detail "Too large to verify; not checked" \
+    -f "$here/findings-table.jq" "$report"
+}
 
 body="$MARKER"$'\n'
 case "$verdict" in
@@ -43,6 +52,28 @@ case "$verdict" in
       body+="$(jq -r --arg section findings -f "$here/findings-table.jq" "$report")"$'\n\n'
     fi
     body+="Remove these packages — and anything that depends on them — before merging."$'\n'
+    # Malware wins the verdict, but a package too large to verify is still a
+    # package nobody checked, so it is listed rather than lost behind it.
+    if [ "$too_large_count" -gt 0 ]; then
+      body+=$'\n'"**Also not verified:** $too_large_count $(plural "$too_large_count" package packages) $(plural "$too_large_count" was were) too large for Ossprey to check for malware:"$'\n\n'
+      body+="$(too_large_table)"$'\n'
+    fi
+    ;;
+  too_large)
+    body+="## 🛑 Ossprey — packages too large to verify"$'\n\n'
+    body+="**$too_large_count $(plural "$too_large_count" package packages)** in \`$scan_path\` $(plural "$too_large_count" is are) over Ossprey's size limit, so $(plural "$too_large_count" "it was" "they were") **not checked for malware**:"$'\n\n'
+    if [ "$have_report" = true ]; then
+      body+="$(too_large_table)"$'\n\n'
+    fi
+    body+="This is not a clean verdict, and it fails the build unless \`soft-fail\` is set: a package can be padded past the limit on purpose to escape the check. Review these packages, or set \`on-too-large: warn\` to report them without failing (\`strict\` still fails that)."$'\n'
+    ;;
+  unverified)
+    body+="## ⚠️ Ossprey — packages not verified"$'\n\n'
+    body+="**$too_large_count $(plural "$too_large_count" package packages)** in \`$scan_path\` $(plural "$too_large_count" is are) over Ossprey's size limit, so $(plural "$too_large_count" "it was" "they were") **not checked for malware**:"$'\n\n'
+    if [ "$have_report" = true ]; then
+      body+="$(too_large_table)"$'\n\n'
+    fi
+    body+="The too-large policy is \`warn\` or \`allow\` (\`on-too-large\` or \`OSSPREY_ON_TOO_LARGE\`), so this does not fail the build unless \`strict\` is set. **This is not a clean verdict.**"$'\n'
     ;;
   informational)
     body+="## ℹ️ Ossprey — informational findings"$'\n\n'

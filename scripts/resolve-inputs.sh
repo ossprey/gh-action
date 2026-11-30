@@ -73,17 +73,32 @@ fi
 # "M e d i u m" as Medium and silently set a threshold nobody wrote. Matches
 # Go's strings.TrimSpace, TypeScript's .trim() and Python's .strip(), which is
 # what the other surfaces grade with.
+trim() {
+  local s="${1#"${1%%[![:space:]]*}"}"
+  printf '%s' "${s%"${s##*[![:space:]]}"}"
+}
+
 fail_on=""
 if [ -n "${INPUT_FAIL_ON:-}" ]; then
-  trimmed="${INPUT_FAIL_ON#"${INPUT_FAIL_ON%%[![:space:]]*}"}"
-  trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
-  case "$(printf '%s' "$trimmed" | tr '[:upper:]' '[:lower:]')" in
+  case "$(trim "$INPUT_FAIL_ON" | tr '[:upper:]' '[:lower:]')" in
     info) fail_on="Info" ;;
     low) fail_on="Low" ;;
     medium) fail_on="Medium" ;;
     high) fail_on="High" ;;
     critical) fail_on="Critical" ;;
     *) die "invalid 'fail-on' input: '$INPUT_FAIL_ON' (expected Info, Low, Medium, High or Critical)" ;;
+  esac
+fi
+
+# The same early check for on-too-large. Empty leaves the CLI's own default
+# (block) or an OSSPREY_ON_TOO_LARGE set on the step in charge; a value here
+# becomes --on-too-large, which the CLI ranks above the variable.
+on_too_large=""
+if [ -n "${INPUT_ON_TOO_LARGE:-}" ]; then
+  on_too_large="$(trim "$INPUT_ON_TOO_LARGE" | tr '[:upper:]' '[:lower:]')"
+  case "$on_too_large" in
+    block | warn | allow) ;;
+    *) die "invalid 'on-too-large' input: '$INPUT_ON_TOO_LARGE' (expected block, warn or allow)" ;;
   esac
 fi
 
@@ -95,4 +110,5 @@ set_output verbose "$(bool "${INPUT_VERBOSE:-false}")"
 set_output dry-run-safe "$(bool "$dry_safe")"
 set_output dry-run-malicious "$(bool "$dry_malicious")"
 set_output fail-on "$fail_on"
+set_output on-too-large "$on_too_large"
 set_output strict "$(bool "${INPUT_STRICT:-false}")"

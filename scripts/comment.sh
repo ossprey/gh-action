@@ -78,7 +78,7 @@ existing="$(find_comment)" || {
 # stops showing the old 🚨.
 if [ "$mode" = "on-failure" ] && [ -z "$existing" ]; then
   case "$verdict" in
-    malware | error) ;;
+    malware | too_large | error) ;;
     *) exit 0 ;;
   esac
 fi
