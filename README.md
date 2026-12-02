@@ -171,7 +171,7 @@ jobs:
           strict: true
           # A pinned CLI is the binary you last reviewed, not whatever
           # `latest` resolves to on the day.
-          cli-version: v0.41.0
+          cli-version: v0.45.1
 ```
 
 Leave `soft-fail` unset: it still overrides `strict`. The CLI download is
