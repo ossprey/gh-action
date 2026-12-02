@@ -48,10 +48,12 @@ OSSPREY_CLI=/path/to/ossprey ./test/test_gh_action.sh # against a local CLI buil
 
 The CLI is the contract. `scripts/scan.sh` runs `ossprey scan --report <file>`
 and everything downstream reads that JSON: `verdict` (`clean` / `malware` /
-`informational` / `too_large` / `unverified` / `skipped`), `components`,
-`unscanned` (omitted when 0), `findings[]` pre-split into `purl`, `name`,
-`version`, `ecosystem`, `description`, and `too_large[]` (omitted when empty;
-same shape, no description). **The action grades
+`informational` / `unverified` / `too_large` / `analysis_failed` / `skipped`),
+`components`, `unscanned` (omitted when 0), `findings[]` pre-split into `purl`,
+`name`, `version`, `ecosystem`, `description`, `too_large[]` (omitted when
+empty; same shape, no description) and `analysis_failed[]` (omitted when empty;
+same shape plus `reason`, a free-form code such as `timed_out`; never repeats a
+package already in `too_large[]`). **The action grades
 nothing itself** — which findings fail is decided by the CLI against the
 account's failing severity floor, served on the scan response (OSS-1994). The
 `fail-on` input is passed straight through to `--fail-on` and validated here
@@ -107,17 +109,22 @@ Things that are the way they are on purpose:
   (`lib.sh: env_enabled` mirrors it), so guessing would misclassify
   `OSSPREY_SKIP_CI=yep` as a failed scan. The env vars are read only to word
   the message.
-- **Too large to verify is never clean.** The platform can refuse a package
-  over its size limit; the CLI lists it in `too_large[]`. Under the CLI's
-  default `block` policy the verdict is `too_large` and the CLI exits 2, the
-  code an error shares, so `scan.sh` must classify on the report whenever one
-  exists and never on the exit code. `verdict.sh` fails it (soft-fail aside)
-  and names each package. Under `warn` / `allow` (the `on-too-large` input,
-  passed as `--on-too-large`, or `OSSPREY_ON_TOO_LARGE` from the step's env)
-  the verdict is `unverified`: exit 0 with a warning, failed only by `strict`.
-  Malware wins the verdict when both are present, so the malware rendering
-  and annotation list `too_large[]` too. Nothing renders either as "no
-  malware found".
+- **Unverified is never clean.** The platform can refuse a package over its
+  size limit (`too_large[]`) or fail to analyse one (`analysis_failed[]`, with
+  a description and reason). One policy governs both: the `on-too-large`
+  input, passed as `--on-too-large`, or `OSSPREY_ON_TOO_LARGE` from the step's
+  env. Under the CLI's default `warn` (or `allow`) the verdict is
+  `unverified`: exit 0 with a warning, failed only by `strict`. Under the
+  opt-in `block` it is `too_large` (any too-large package, analysis failures
+  listed beside it) or `analysis_failed` (only analysis failures), and the
+  CLI exits 2, the code an error shares, so `scan.sh` must classify on the
+  report whenever one exists and never on the exit code. `verdict.sh` fails
+  both (soft-fail aside) and names each package. CLIs from before OSS-2942
+  default to `block`, so the action never sets an input default of its own:
+  empty means the CLI decides. Malware wins the verdict when either array is
+  filled, so the malware rendering and annotation list both. Nothing renders
+  any of them as "no malware found", and `analysis_failed` must never fall to
+  the generic "scan failed" branch, since the rest of the scan completed.
 - **Failing to comment never fails the build.** A missing
   `pull-requests: write` warns. A clean scan turning red over a comment
   permission would be indefensible.
@@ -155,7 +162,7 @@ Things that are the way they are on purpose:
   would hand secrets to fork code. A same-repo pull request is told the secret
   is not set; a Dependabot one, that it must be a Dependabot secret too.
 - **`strict` is opt-in and only adds failures.** `verdict.sh` fails
-  `skipped` / `disabled` / `unverified`, and a passing verdict whose report shows
+  `skipped` / `disabled` / `unverified` (either kind of unchecked package), and a passing verdict whose report shows
   `components` 0, `unscanned` >= `components` or `transitive: "partial"`.
   Without it, behaviour is exactly as above. `soft-fail` still wins.
 

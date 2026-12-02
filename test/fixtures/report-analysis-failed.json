@@ -1,0 +1,26 @@
+{
+  "verdict": "analysis_failed",
+  "project": "npm_simple_math",
+  "components": 7,
+  "findings": [],
+  "analysis_failed": [
+    {
+      "purl": "pkg:npm/slow-pkg@1.2.3",
+      "ecosystem": "npm",
+      "name": "slow-pkg",
+      "version": "1.2.3",
+      "type": "ANALYSIS_FAILED",
+      "description": "Analysis timed out before a verdict was reached.",
+      "reason": "timed_out"
+    },
+    {
+      "purl": "pkg:npm/%40acme/odd%7Cpkg@2.0.0",
+      "ecosystem": "npm",
+      "name": "@acme/odd|pkg<i>",
+      "version": "2.0.0",
+      "type": "ANALYSIS_FAILED",
+      "description": "The registry was unavailable, <b>retry</b> | later.",
+      "reason": "registry_unavailable"
+    }
+  ]
+}

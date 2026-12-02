@@ -91,7 +91,7 @@ if [ -n "${INPUT_FAIL_ON:-}" ]; then
 fi
 
 # The same early check for on-too-large. Empty leaves the CLI's own default
-# (block) or an OSSPREY_ON_TOO_LARGE set on the step in charge; a value here
+# (warn; block in older CLIs) or an OSSPREY_ON_TOO_LARGE set on the step in charge; a value here
 # becomes --on-too-large, which the CLI ranks above the variable.
 on_too_large=""
 if [ -n "${INPUT_ON_TOO_LARGE:-}" ]; then
