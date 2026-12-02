@@ -379,6 +379,32 @@ STUB
   PATH="$stub:$PATH" FIXTURE="$fixtures/report-clean.json" RUNNER_TEMP="$stub" ARGS_LOG="$workdir/args8" \
     GITHUB_OUTPUT="$out" INPUT_API_KEY=x "$scripts/scan.sh" >/dev/null 2>&1
   assert_not_contains "on-too-large: unset passes no flag" "$(cat "$workdir/args8")" "--on-too-large"
+
+  # analysis_failed under block exits 2 as too_large does; the report decides.
+  out="$workdir/scan9"
+  : >"$out"
+  PATH="$stub:$PATH" FIXTURE="$fixtures/report-analysis-failed.json" STUB_EXIT=2 RUNNER_TEMP="$stub" \
+    GITHUB_OUTPUT="$out" INPUT_API_KEY=x "$scripts/scan.sh" >/dev/null 2>&1
+  assert_eq "analysis_failed exit 2: verdict from the report" "$(output "$out" verdict)" "analysis_failed"
+  assert_eq "analysis_failed exit 2: analysis-failed-count" "$(output "$out" analysis-failed-count)" "2"
+  assert_eq "analysis_failed exit 2: carries the reason" \
+    "$(output "$out" analysis-failed | jq -r '.[0].reason')" "timed_out"
+  assert_eq "analysis_failed exit 2: too-large-count 0" "$(output "$out" too-large-count)" "0"
+
+  out="$workdir/scan10"
+  : >"$out"
+  PATH="$stub:$PATH" FIXTURE="$fixtures/report-too-large-and-analysis-failed.json" STUB_EXIT=2 RUNNER_TEMP="$stub" \
+    GITHUB_OUTPUT="$out" INPUT_API_KEY=x "$scripts/scan.sh" >/dev/null 2>&1
+  assert_eq "too_large + analysis_failed: verdict too_large" "$(output "$out" verdict)" "too_large"
+  assert_eq "too_large + analysis_failed: both counted" \
+    "$(output "$out" too-large-count)/$(output "$out" analysis-failed-count)" "1/1"
+
+  out="$workdir/scan11"
+  : >"$out"
+  PATH="$stub:$PATH" RUNNER_TEMP="$stub" \
+    GITHUB_OUTPUT="$out" INPUT_API_KEY=x "$scripts/scan.sh" >/dev/null 2>&1
+  assert_eq "no report: analysis-failed-count 0" "$(output "$out" analysis-failed-count)" "0"
+  assert_eq "no report: analysis-failed empty" "$(output "$out" analysis-failed)" "[]"
 )
 
 echo "summary.sh"
@@ -563,6 +589,75 @@ echo "summary.sh"
   assert_not_contains "malware alone: no unverified section" "$(output "$out" markdown)" "Also not verified"
 )
 
+# A package the platform could not analyse fails under block with its own
+# heading, never the generic "scan failed" one, and shows each reason.
+(
+  out="$workdir/out7c"
+  : >"$out"
+  RUNNER_TEMP="$workdir" GITHUB_OUTPUT="$out" \
+    VERDICT="analysis_failed" REPORT="$fixtures/report-analysis-failed.json" SCAN_PATH="app" \
+    "$scripts/summary.sh" >/dev/null
+  md="$(output "$out" markdown)"
+  assert_contains "analysis_failed: heading" "$md" "packages could not be analysed"
+  assert_contains "analysis_failed: count" "$md" "**2 packages**"
+  assert_contains "analysis_failed: says not checked" "$md" "not checked for malware"
+  # shellcheck disable=SC2016  # backticks are Markdown, not a subshell
+  assert_contains "analysis_failed: names the package" "$md" '`slow-pkg`'
+  assert_contains "analysis_failed: shows the description" "$md" "Analysis timed out before a verdict was reached."
+  assert_contains "analysis_failed: shows the reason" "$md" "(reason: timed_out)"
+  assert_contains "analysis_failed: escapes the name" "$md" '@acme/odd\|pkg&lt;i>'
+  assert_contains "analysis_failed: escapes the description" "$md" '&lt;b>retry&lt;/b> \| later.'
+  assert_not_contains "analysis_failed: no raw HTML" "$md" '<b>'
+  assert_contains "analysis_failed: says the build fails" "$md" "fails the build"
+  assert_not_contains "analysis_failed: not a failed scan" "$md" "scan failed"
+  assert_not_contains "analysis_failed: never says nothing was checked" "$md" "nothing was checked"
+  assert_not_contains "analysis_failed: never says clean" "$md" "no malware found"
+  assert_contains "analysis_failed: writes a body file" "$(cat "$workdir/ossprey-comment.md")" "could not be analysed"
+)
+(
+  out="$workdir/out7d"
+  : >"$out"
+  RUNNER_TEMP="$workdir" GITHUB_OUTPUT="$out" \
+    VERDICT="unverified" REPORT="$fixtures/report-unverified-analysis-failed.json" SCAN_PATH="app" \
+    "$scripts/summary.sh" >/dev/null
+  md="$(output "$out" markdown)"
+  assert_contains "unverified/analysis_failed: heading" "$md" "packages not verified"
+  assert_contains "unverified/analysis_failed: counts the package" "$md" "**1 package** in"
+  # shellcheck disable=SC2016  # backticks are Markdown, not a subshell
+  assert_contains "unverified/analysis_failed: names it" "$md" '`flaky`'
+  assert_contains "unverified/analysis_failed: shows the reason" "$md" "(reason: worker_failed)"
+  assert_not_contains "unverified/analysis_failed: no empty size-limit section" "$md" "size limit"
+  assert_contains "unverified/analysis_failed: not a clean verdict" "$md" "not a clean verdict"
+  assert_not_contains "unverified/analysis_failed: never says clean" "$md" "no malware found"
+)
+(
+  out="$workdir/out7e"
+  : >"$out"
+  RUNNER_TEMP="$workdir" GITHUB_OUTPUT="$out" \
+    VERDICT="too_large" REPORT="$fixtures/report-too-large-and-analysis-failed.json" SCAN_PATH="app" \
+    "$scripts/summary.sh" >/dev/null
+  md="$(output "$out" markdown)"
+  assert_contains "too_large + analysis_failed: heading" "$md" "packages too large to verify"
+  # shellcheck disable=SC2016  # backticks are Markdown, not a subshell
+  assert_contains "too_large + analysis_failed: names the too-large package" "$md" '`torch`'
+  assert_contains "too_large + analysis_failed: lists the analysis failure" "$md" "Also not analysed"
+  # shellcheck disable=SC2016  # backticks are Markdown, not a subshell
+  assert_contains "too_large + analysis_failed: names it" "$md" '`flaky`'
+)
+(
+  out="$workdir/out7f"
+  : >"$out"
+  RUNNER_TEMP="$workdir" GITHUB_OUTPUT="$out" \
+    VERDICT="malware" REPORT="$fixtures/report-malware-analysis-failed.json" SCAN_PATH="app" \
+    "$scripts/summary.sh" >/dev/null
+  md="$(output "$out" markdown)"
+  assert_contains "malware + analysis_failed: heading" "$md" "malware detected"
+  assert_contains "malware + analysis_failed: lists the analysis failure" "$md" "Also not analysed"
+  # shellcheck disable=SC2016  # backticks are Markdown, not a subshell
+  assert_contains "malware + analysis_failed: names it" "$md" '`flaky`'
+  assert_not_contains "malware + analysis_failed: no too-large section" "$md" "Also not verified"
+)
+
 (
   out="$workdir/out8"
   : >"$out"
@@ -596,6 +691,39 @@ echo "summary.sh"
   md="$(output "$out" markdown)"
   assert_contains "disabled/skip-ci: names the switch" "$(output "$out" markdown)" "OSSPREY_SKIP_CI"
   assert_contains "disabled/skip-ci: no scan ran" "$md" "no scan ran"
+)
+
+echo "comment.sh"
+# On "on-failure" a failing verdict opens a comment and a passing one does not.
+# curl is stubbed: no earlier comment exists, and every call is logged.
+(
+  stub="$workdir/curlstub"
+  mkdir -p "$stub"
+  cat >"$stub/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >>"$CURL_LOG"
+case "$*" in
+  *"-X POST"*) echo '{}' ;;
+  *) echo '[]' ;;
+esac
+STUB
+  chmod +x "$stub/curl"
+  body="$workdir/comment-body.md"
+  printf '%s\n' '<!-- ossprey-scan -->' 'body' >"$body"
+
+  # comment_posts <verdict> prints "yes" when the script POSTed a new comment.
+  comment_posts() {
+    local log="$workdir/curl-$1.log"
+    : >"$log"
+    PATH="$stub:$PATH" CURL_LOG="$log" MODE=on-failure VERDICT="$1" BODY_FILE="$body" \
+      GH_TOKEN=t PR_NUMBER=1 REPO=o/r API=http://api.invalid "$scripts/comment.sh" >/dev/null 2>&1
+    if grep -q -- "-X POST" "$log"; then echo yes; else echo no; fi
+  }
+  assert_eq "on-failure: analysis_failed opens a comment" "$(comment_posts analysis_failed)" "yes"
+  assert_eq "on-failure: too_large opens a comment" "$(comment_posts too_large)" "yes"
+  assert_eq "on-failure: malware opens a comment" "$(comment_posts malware)" "yes"
+  assert_eq "on-failure: unverified opens no comment" "$(comment_posts unverified)" "no"
+  assert_eq "on-failure: clean opens no comment" "$(comment_posts clean)" "no"
 )
 
 echo "verdict.sh"
@@ -694,6 +822,42 @@ echo "verdict.sh"
   log="$(VERDICT="malware" FINDINGS_COUNT=2 REPORT="$fixtures/report-malware.json" "$scripts/verdict.sh" 2>&1)"
   assert_not_contains "malware alone says nothing of too-large" "$log" "could not verify"
 )
+(
+  af="$fixtures/report-analysis-failed.json"
+  VERDICT="analysis_failed" REPORT="$af" EXIT_CODE=2 "$scripts/verdict.sh" >/dev/null 2>&1
+  assert_eq "analysis_failed exits 1" "$?" "1"
+  log="$(VERDICT="analysis_failed" REPORT="$af" EXIT_CODE=2 "$scripts/verdict.sh" 2>&1)"
+  assert_contains "analysis_failed is an error annotation" "$log" "::error::"
+  assert_contains "analysis_failed names each package with its reason" "$log" \
+    "slow-pkg@1.2.3 (npm): Analysis timed out before a verdict was reached."
+  assert_contains "analysis_failed names the second package" "$log" "@acme/odd|pkg<i>@2.0.0 (npm)"
+  assert_not_contains "analysis_failed is not a failed scan" "$log" "did not complete"
+  assert_not_contains "analysis_failed never claims clean" "$log" "found no malware"
+  VERDICT="analysis_failed" REPORT="$af" SOFT_FAIL=true "$scripts/verdict.sh" >/dev/null 2>&1
+  assert_eq "soft-fail keeps analysis_failed green" "$?" "0"
+
+  nl="$workdir/analysis-failed-newline.json"
+  printf '%s\n' '{"verdict":"analysis_failed","findings":[],"analysis_failed":[{"name":"x","description":"bad\n::notice::forged"}]}' >"$nl"
+  log="$(VERDICT="analysis_failed" REPORT="$nl" "$scripts/verdict.sh" 2>&1)"
+  assert_eq "analysis_failed: one annotation line" "$(printf '%s\n' "$log" | grep -c '^::')" "1"
+
+  ua="$fixtures/report-unverified-analysis-failed.json"
+  VERDICT="unverified" REPORT="$ua" "$scripts/verdict.sh" >/dev/null 2>&1
+  assert_eq "unverified/analysis_failed exits 0" "$?" "0"
+  log="$(VERDICT="unverified" REPORT="$ua" "$scripts/verdict.sh" 2>&1)"
+  assert_contains "unverified/analysis_failed warns" "$log" "::warning::"
+  assert_contains "unverified/analysis_failed names the package" "$log" "flaky@0.1.0 (pypi): The analysis worker failed."
+  assert_not_contains "unverified/analysis_failed never says too large" "$log" "too large"
+  assert_not_contains "unverified/analysis_failed never says 0 packages" "$log" "0 packages"
+
+  both="$fixtures/report-too-large-and-analysis-failed.json"
+  log="$(VERDICT="too_large" REPORT="$both" EXIT_CODE=2 "$scripts/verdict.sh" 2>&1)"
+  assert_contains "too_large + analysis_failed names the too-large package" "$log" "torch@2.5.1 (pypi)"
+  assert_contains "too_large + analysis_failed names the analysis failure" "$log" "also could not analyse 1 package: flaky@0.1.0"
+
+  log="$(VERDICT="malware" FINDINGS_COUNT=1 REPORT="$fixtures/report-malware-analysis-failed.json" "$scripts/verdict.sh" 2>&1)"
+  assert_contains "malware + analysis_failed names the analysis failure" "$log" "also could not analyse 1 package: flaky@0.1.0"
+)
 
 echo "verdict.sh (strict)"
 # report <name> <json> — write a report fixture and print its path.
@@ -718,6 +882,12 @@ strict_exit() {
   assert_eq "strict: too_large fails" "$(strict_exit "$fixtures/report-too-large.json" too_large)" "1"
   log="$(VERDICT=unverified REPORT="$fixtures/report-unverified.json" STRICT=true "$scripts/verdict.sh" 2>&1)"
   assert_contains "strict: unverified names the package" "$log" "torch@2.5.1 (pypi)"
+  assert_eq "strict: analysis_failed fails" \
+    "$(strict_exit "$fixtures/report-analysis-failed.json" analysis_failed)" "1"
+  assert_eq "strict: unverified analysis failure fails" \
+    "$(strict_exit "$fixtures/report-unverified-analysis-failed.json" unverified)" "1"
+  log="$(VERDICT=unverified REPORT="$fixtures/report-unverified-analysis-failed.json" STRICT=true "$scripts/verdict.sh" 2>&1)"
+  assert_contains "strict: unverified analysis failure names the package" "$log" "flaky@0.1.0 (pypi)"
 
   zero="$(report zero '{"verdict":"clean","components":0,"findings":[]}')"
   assert_eq "strict: zero components fails" "$(strict_exit "$zero" clean)" "1"
@@ -747,6 +917,8 @@ strict_exit() {
   assert_eq "non-strict: disabled passes" "$?" "0"
   VERDICT=unverified REPORT="$fixtures/report-unverified.json" STRICT=false "$scripts/verdict.sh" >/dev/null 2>&1
   assert_eq "non-strict: unverified passes" "$?" "0"
+  VERDICT=unverified REPORT="$fixtures/report-unverified-analysis-failed.json" STRICT=false "$scripts/verdict.sh" >/dev/null 2>&1
+  assert_eq "non-strict: unverified analysis failure passes" "$?" "0"
 )
 
 echo

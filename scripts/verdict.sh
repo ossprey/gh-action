@@ -33,28 +33,63 @@ strict_coverage() {
   ' "$report" 2>/dev/null || echo "the scan report could not be read"
 }
 
-# too_large_names lists the packages the report says were too large to
-# verify, as "name@version (ecosystem)", comma-separated and on one line: the
-# names are API text and end up in a workflow-command annotation.
-too_large_names() {
+# names_of <key> lists the packages in the report's .<key> array (too_large
+# or analysis_failed) as "name@version (ecosystem)", plus ": reason" for an
+# analysis failure, joined on one line: the names are API text and end up in a
+# workflow-command annotation.
+names_of() {
   local report="${REPORT:-}"
   [ -n "$report" ] && [ -s "$report" ] || return 0
-  jq -r '
+  jq -r --arg key "$1" '
     def one: (. // "") | tostring | gsub("[[:cntrl:]]+"; " ");
-    [ (.too_large // [])[]
+    [ (.[$key] // [])[]
       | (.name // .purl | one)
         + (if (.version // "") != "" then "@" + (.version | one) else "" end)
         + (if (.ecosystem // "") != "" then " (" + (.ecosystem | one) + ")" else "" end)
-    ] | join(", ")' "$report" 2>/dev/null || true
+        + (if (.description // .reason // "") != "" then ": " + (.description // .reason | one) else "" end)
+    ] | join(if $key == "analysis_failed" then "; " else ", " end)' "$report" 2>/dev/null || true
 }
 
-too_large="$(too_large_names)"
-too_large_count="${TOO_LARGE_COUNT:-0}"
-if [ -n "${REPORT:-}" ] && [ -s "${REPORT:-}" ]; then
-  too_large_count="$(jq -r '(.too_large // []) | length' "$REPORT" 2>/dev/null || echo "$too_large_count")"
-fi
+# count_of <key> <fallback> counts the report's .<key> array, else the step
+# output the scan step passed in.
+count_of() {
+  if [ -n "${REPORT:-}" ] && [ -s "${REPORT:-}" ]; then
+    jq -r --arg key "$1" '(.[$key] // []) | length' "$REPORT" 2>/dev/null || echo "$2"
+  else
+    echo "$2"
+  fi
+}
+
+too_large="$(names_of too_large)"
+too_large_count="$(count_of too_large "${TOO_LARGE_COUNT:-0}")"
 too_large_desc="$too_large_count $(plural "$too_large_count" package packages)"
 [ -n "$too_large" ] && too_large_desc+=": $too_large"
+
+analysis_failed="$(names_of analysis_failed)"
+analysis_failed_count="$(count_of analysis_failed "${ANALYSIS_FAILED_COUNT:-0}")"
+analysis_failed_desc="$analysis_failed_count $(plural "$analysis_failed_count" package packages)"
+[ -n "$analysis_failed" ] && analysis_failed_desc+=": $analysis_failed"
+
+# unverified_desc says, in one clause, which packages went unchecked and why:
+# too large to verify, failed to analyse, or both.
+unverified_desc() {
+  local parts=() part
+  if [ "$too_large_count" -gt 0 ]; then
+    part="$too_large_count $(plural "$too_large_count" package packages) too large to check for malware"
+    [ -n "$too_large" ] && part+=" ($too_large)"
+    parts+=("$part")
+  fi
+  if [ "$analysis_failed_count" -gt 0 ]; then
+    part="$analysis_failed_count $(plural "$analysis_failed_count" package packages) the platform could not analyse"
+    [ -n "$analysis_failed" ] && part+=" ($analysis_failed)"
+    parts+=("$part")
+  fi
+  case "${#parts[@]}" in
+    0) printf 'packages the report does not name' ;;
+    1) printf '%s' "${parts[0]}" ;;
+    *) printf '%s, and %s' "${parts[0]}" "${parts[1]}" ;;
+  esac
+}
 
 if [ "$strict" = true ]; then
   case "$verdict" in
@@ -70,7 +105,7 @@ if [ "$strict" = true ]; then
       verdict="strict"
       ;;
     unverified)
-      error "strict: Ossprey could not verify $too_large_desc (too large to check for malware), so this run cannot pass."
+      error "strict: Ossprey could not verify $(unverified_desc), so this run cannot pass."
       verdict="strict"
       ;;
   esac
@@ -106,22 +141,34 @@ case "$verdict" in
     exit 0
     ;;
   unverified)
-    # The user's on-too-large policy (warn or allow) chose not to fail on
-    # these, but they were not checked, so this is never reported as clean.
-    warn "Ossprey could not verify $too_large_desc. Too large to check for malware, and not failed because the too-large policy is warn or allow. See the job summary."
+    # The on-too-large policy (warn, the CLI's default, or allow) chose not to
+    # fail on these, but they were not checked, so this is never reported as clean.
+    warn "Ossprey could not verify $(unverified_desc). Not failed because the on-too-large policy is warn or allow. See the job summary."
     exit 0
     ;;
   strict) ;; # already reported above
   malware)
     error "Ossprey found $count malicious package(s). See the job summary."
-    # Malware wins the verdict; the too-large packages still went unchecked.
+    # Malware wins the verdict; the unverified packages still went unchecked.
     if [ "$too_large_count" -gt 0 ]; then
       error "Ossprey also could not verify $too_large_desc. Too large to check for malware."
     fi
+    if [ "$analysis_failed_count" -gt 0 ]; then
+      error "Ossprey also could not analyse $analysis_failed_desc. Not checked for malware."
+    fi
     ;;
   too_large)
-    # Fails by default: padding a package past the size limit is an evasion.
-    error "Ossprey could not verify $too_large_desc. Too large to check for malware, so this run cannot pass. See the job summary; set on-too-large: warn to report them without failing."
+    # Only under the block policy: padding a package past the size limit is an
+    # evasion. Analysis failures beside it are named too (the CLI gives this
+    # verdict when both are present).
+    error "Ossprey could not verify $too_large_desc. Too large to check for malware, so this run cannot pass under the block policy. See the job summary; set on-too-large: warn to report them without failing."
+    if [ "$analysis_failed_count" -gt 0 ]; then
+      error "Ossprey also could not analyse $analysis_failed_desc. Not checked for malware."
+    fi
+    ;;
+  analysis_failed)
+    # The block policy covers packages the platform failed to analyse as well.
+    error "Ossprey could not analyse $analysis_failed_desc. Not checked for malware, so this run cannot pass under the block policy. See the job summary; set on-too-large: warn to report them without failing."
     ;;
   *)
     error "The Ossprey scan did not complete (exit ${EXIT_CODE:-?}). See the log above."

@@ -21,6 +21,7 @@ components=0
 unscanned=0
 info_count=0
 too_large_count=0
+analysis_failed_count=0
 skip_message=""
 have_report=false
 if [ -n "$report" ] && [ -s "$report" ]; then
@@ -28,6 +29,7 @@ if [ -n "$report" ] && [ -s "$report" ]; then
   count="$(jq -r '.findings | length' "$report")"
   info_count="$(jq -r '.informational | length' "$report")"
   too_large_count="$(jq -r '(.too_large // []) | length' "$report")"
+  analysis_failed_count="$(jq -r '(.analysis_failed // []) | length' "$report")"
   components="$(jq -r '.components // 0' "$report")"
   unscanned="$(jq -r '.unscanned // 0' "$report")"
   skip_message="$(jq -r '
@@ -43,6 +45,28 @@ too_large_table() {
     -f "$here/findings-table.jq" "$report"
 }
 
+# analysis_failed_table renders the packages the platform tried and failed to
+# analyse, each with the platform's description and reason code.
+analysis_failed_table() {
+  jq -r --arg section analysis_failed --arg detail "Could not be analysed; not checked" \
+    -f "$here/findings-table.jq" "$report"
+}
+
+# also_too_large / also_analysis_failed list the unverified packages of the
+# other kind beside a verdict about something else, so none is lost behind it.
+also_too_large() {
+  [ "$too_large_count" -gt 0 ] || return 0
+  printf '\n%s\n\n%s\n' \
+    "**Also not verified:** $too_large_count $(plural "$too_large_count" package packages) $(plural "$too_large_count" was were) too large for Ossprey to check for malware:" \
+    "$(too_large_table)"
+}
+also_analysis_failed() {
+  [ "$analysis_failed_count" -gt 0 ] || return 0
+  printf '\n%s\n\n%s\n' \
+    "**Also not analysed:** Ossprey could not analyse $analysis_failed_count $(plural "$analysis_failed_count" package packages), so $(plural "$analysis_failed_count" "it was" "they were") not checked for malware:" \
+    "$(analysis_failed_table)"
+}
+
 body="$MARKER"$'\n'
 case "$verdict" in
   malware)
@@ -52,28 +76,45 @@ case "$verdict" in
       body+="$(jq -r --arg section findings -f "$here/findings-table.jq" "$report")"$'\n\n'
     fi
     body+="Remove these packages — and anything that depends on them — before merging."$'\n'
-    # Malware wins the verdict, but a package too large to verify is still a
-    # package nobody checked, so it is listed rather than lost behind it.
-    if [ "$too_large_count" -gt 0 ]; then
-      body+=$'\n'"**Also not verified:** $too_large_count $(plural "$too_large_count" package packages) $(plural "$too_large_count" was were) too large for Ossprey to check for malware:"$'\n\n'
-      body+="$(too_large_table)"$'\n'
-    fi
+    # Malware wins the verdict, but a package too large to verify or one that
+    # failed analysis is still a package nobody checked, so it is listed
+    # rather than lost behind it.
+    chunk="$(also_too_large)"
+    [ -z "$chunk" ] || body+="$chunk"$'\n'
+    chunk="$(also_analysis_failed)"
+    [ -z "$chunk" ] || body+="$chunk"$'\n'
     ;;
   too_large)
     body+="## 🛑 Ossprey — packages too large to verify"$'\n\n'
     body+="**$too_large_count $(plural "$too_large_count" package packages)** in \`$scan_path\` $(plural "$too_large_count" is are) over Ossprey's size limit, so $(plural "$too_large_count" "it was" "they were") **not checked for malware**:"$'\n\n'
     if [ "$have_report" = true ]; then
-      body+="$(too_large_table)"$'\n\n'
+      body+="$(too_large_table)"$'\n'
+      chunk="$(also_analysis_failed)"
+      [ -z "$chunk" ] || body+="$chunk"$'\n'
     fi
-    body+="This is not a clean verdict, and it fails the build unless \`soft-fail\` is set: a package can be padded past the limit on purpose to escape the check. Review these packages, or set \`on-too-large: warn\` to report them without failing (\`strict\` still fails that)."$'\n'
+    body+=$'\n'"The \`on-too-large\` policy is \`block\`, so this is not a clean verdict and it fails the build unless \`soft-fail\` is set: a package can be padded past the limit on purpose to escape the check. Review these packages, or set \`on-too-large: warn\` to report them without failing (\`strict\` still fails that)."$'\n'
+    ;;
+  analysis_failed)
+    body+="## 🛑 Ossprey — packages could not be analysed"$'\n\n'
+    body+="Ossprey could not analyse **$analysis_failed_count $(plural "$analysis_failed_count" package packages)** in \`$scan_path\`, so $(plural "$analysis_failed_count" "it was" "they were") **not checked for malware**:"$'\n\n'
+    if [ "$have_report" = true ]; then
+      body+="$(analysis_failed_table)"$'\n\n'
+    fi
+    body+="The \`on-too-large\` policy is \`block\`, so this is not a clean verdict and it fails the build unless \`soft-fail\` is set. A rerun may succeed; otherwise review these packages, or set \`on-too-large: warn\` to report them without failing (\`strict\` still fails that)."$'\n'
     ;;
   unverified)
+    unverified_count=$((too_large_count + analysis_failed_count))
     body+="## ⚠️ Ossprey — packages not verified"$'\n\n'
-    body+="**$too_large_count $(plural "$too_large_count" package packages)** in \`$scan_path\` $(plural "$too_large_count" is are) over Ossprey's size limit, so $(plural "$too_large_count" "it was" "they were") **not checked for malware**:"$'\n\n'
-    if [ "$have_report" = true ]; then
-      body+="$(too_large_table)"$'\n\n'
+    body+="**$unverified_count $(plural "$unverified_count" package packages)** in \`$scan_path\` $(plural "$unverified_count" was were) **not checked for malware**."$'\n'
+    if [ "$too_large_count" -gt 0 ]; then
+      body+=$'\n'"$too_large_count $(plural "$too_large_count" is are) over Ossprey's size limit:"$'\n\n'
+      body+="$(too_large_table)"$'\n'
     fi
-    body+="The too-large policy is \`warn\` or \`allow\` (\`on-too-large\` or \`OSSPREY_ON_TOO_LARGE\`), so this does not fail the build unless \`strict\` is set. **This is not a clean verdict.**"$'\n'
+    if [ "$analysis_failed_count" -gt 0 ]; then
+      body+=$'\n'"$analysis_failed_count could not be analysed by Ossprey:"$'\n\n'
+      body+="$(analysis_failed_table)"$'\n'
+    fi
+    body+=$'\n'"The \`on-too-large\` policy is \`warn\` (the default) or \`allow\`, so this does not fail the build unless \`strict\` is set. **This is not a clean verdict.**"$'\n'
     ;;
   informational)
     body+="## ℹ️ Ossprey — informational findings"$'\n\n'

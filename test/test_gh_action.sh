@@ -74,6 +74,7 @@ printf 'verdict        = %s\n' "$(out verdict)"
 printf 'findings-count = %s\n' "$(out findings-count)"
 printf 'findings       = %s\n' "$(out findings)"
 printf 'too-large      = %s\n' "$(out too-large)"
+printf 'analysis-failed = %s\n' "$(out analysis-failed)"
 
 step "Verdict"
 VERDICT="$(out verdict)" FINDINGS_COUNT="$(out findings-count)" \

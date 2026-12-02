@@ -1,0 +1,17 @@
+{
+  "verdict": "unverified",
+  "project": "python_simple_math",
+  "components": 7,
+  "findings": [],
+  "analysis_failed": [
+    {
+      "purl": "pkg:pypi/flaky@0.1.0",
+      "ecosystem": "pypi",
+      "name": "flaky",
+      "version": "0.1.0",
+      "type": "ANALYSIS_FAILED",
+      "description": "The analysis worker failed.",
+      "reason": "worker_failed"
+    }
+  ]
+}
