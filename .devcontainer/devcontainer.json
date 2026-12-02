@@ -36,7 +36,7 @@
        without either pin, so bump both together -- copy the values from
        ossprey/devcontainer's Dockerfile. */
     "containerEnv": {
-        "OSSPREY_CLI_VERSION": "v0.37.3",
+        "OSSPREY_CLI_VERSION": "v0.45.1",
         "OSSPREY_CLI_SHA256": "11e9493eb238930b552b1fd20d7fd0d2e1a3f47c922e4c3aff286fb1f9dd9bf8",
         "OSSPREY_SHIM_DIR": "/usr/local/ossprey/shims",
         "OSSPREY_CI_CACHE_SCAN_ONLY": "1"
